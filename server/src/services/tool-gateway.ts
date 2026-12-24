@@ -300,10 +300,10 @@ import {
   verifyToolArgumentsSignature,
 } from "./tool-content-guards.js";
 import { extendApprovedExecutionWaitDeadline } from "./approved-execution-wait.js";
+import { clampToolTimeoutMs, resolveToolTimeoutWindow, TOOL_CALL_DEFAULT_TIMEOUT_MS as DEFAULT_TOOL_TIMEOUT_MS, TOOL_CALL_TIMEOUT_CEILING_MS } from "@paperclipai/shared";
 
 const DEFAULT_SESSION_TTL_MS = 15 * 60 * 1000;
 const MAX_SESSION_TTL_MS = 60 * 60 * 1000;
-const DEFAULT_TOOL_TIMEOUT_MS = 10_000;
 
 export function resolveCredentialGrantKind(
   policy: "shared" | "per_user" | "per_user_with_fallback" | "per_agent",
@@ -333,8 +333,8 @@ export function isConnectionGrantAudienceAllowed(
 // the 10s interactive default, so an approved action would otherwise abort with
 // `tool_timeout` even though the approval succeeded. Give approved executions
 // the full permitted headroom instead.
-const APPROVED_EXECUTION_TIMEOUT_MS = 60_000;
-const GITHUB_BOT_TOOL_TIMEOUT_MS = 60_000;
+const APPROVED_EXECUTION_TIMEOUT_MS = TOOL_CALL_TIMEOUT_CEILING_MS;
+const GITHUB_BOT_TOOL_TIMEOUT_MS = TOOL_CALL_TIMEOUT_CEILING_MS;
 const ACTION_REQUEST_EXECUTION_POLL_MS = 25;
 // Approval execution performs live target, signature, managed-argument, and
 // issue-state checks before provider dispatch. Give that preparation a
@@ -1023,14 +1023,20 @@ function gatewaySessionFromRow(
   };
 }
 
-function timeoutMs(value: number | undefined, tool?: ToolGatewayDescriptor) {
+/**
+ * The wait budget of one dispatched call.
+ *
+ * `value` is what the call asks for; `budgetMs` is what the serving
+ * connection declares for this tool (YHF-824 方案 A · 声明即预算). A declared
+ * budget may raise the ceiling above the platform's 60 s default, and only
+ * there: a call whose connection declares nothing (or declares at or below
+ * the default) is clamped exactly as before.
+ */
+function timeoutMs(value: number | undefined, tool?: ToolGatewayDescriptor, budgetMs?: number) {
   if (!Number.isFinite(value)) return tool?.providerType === "paperclip_github_chat"
     ? GITHUB_BOT_TOOL_TIMEOUT_MS
     : DEFAULT_TOOL_TIMEOUT_MS;
-  return Math.max(
-    1,
-    Math.min(60_000, Math.floor(value ?? DEFAULT_TOOL_TIMEOUT_MS)),
-  );
+  return clampToolTimeoutMs(value, { window: resolveToolTimeoutWindow(budgetMs) });
 }
 
 function sessionTtlMs(value: number | undefined) {
@@ -5104,9 +5110,14 @@ export function createToolGatewayService(
     if (!connection || !identity || !tool.upstreamToolName) {
       throw new ToolGatewayHttpError(404, `Tool "${tool.name}" not found`, "tool_not_found", { tool: tool.name });
     }
+    // The connection's own declaration is the budget for this call: it decides
+    // both what the call asks for (when the caller asks for nothing) and how
+    // long the call may wait (YHF-824 方案 A · 声明即预算).
+    const declaredTimeoutMs = pluginConnectionToolTimeoutMs(connection, tool.upstreamToolName);
     const executionTimeoutMs = timeoutMs(
-      Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs : pluginConnectionToolTimeoutMs(connection, tool.upstreamToolName),
+      Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs : declaredTimeoutMs,
       tool,
+      declaredTimeoutMs,
     );
     return runWithTimeout(
       runPluginConnectionTool(session, tool.upstreamToolName, connection, identity, parameters, executionTimeoutMs),

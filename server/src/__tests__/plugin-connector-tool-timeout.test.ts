@@ -158,15 +158,49 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(late).toMatchObject(timedOut);
   });
 
-  it("rejects declared timeouts outside 1-60 s and clamps caller timeouts to the 60 s ceiling", async () => {
+  it("accepts a declared budget up to the declared ceiling and clamps caller timeouts to the 60 s ceiling", async () => {
     expect(pluginManifestV1Schema.safeParse(slowManifest({ timeoutMs: 60_000 })).success).toBe(true);
-    for (const bad of [{ timeoutMs: 60_001 }, { timeoutMs: 120_000 }, { timeoutMs: 999 }, { timeoutMs: 1_500.5 }, { quickTimeoutMs: 90_000 }]) {
+    // A declaration above the platform's 60 s ceiling is the connection's
+    // budget (YHF-824 方案 A · 声明即预算); above the declared ceiling it is
+    // still rejected at parse time.
+    expect(pluginManifestV1Schema.safeParse(slowManifest({ timeoutMs: 60_001 })).success).toBe(true);
+    expect(pluginManifestV1Schema.safeParse(slowManifest({ timeoutMs: 180_000 })).success).toBe(true);
+    expect(pluginManifestV1Schema.safeParse(slowManifest({ quickTimeoutMs: 90_000 })).success).toBe(true);
+    for (const bad of [{ timeoutMs: 300_001 }, { timeoutMs: 999 }, { timeoutMs: 1_500.5 }]) {
       expect(pluginManifestV1Schema.safeParse(slowManifest(bad)).success).toBe(false);
     }
 
+    // The default path is unchanged: a connection that declares no budget
+    // still waits at most 60 s, even when the caller asks for more.
     const f = await setup(pluginManifestV1Schema.parse(slowManifest()) as PaperclipPluginManifestV1, { delayMs: 90_000 });
     const { buildReport } = await connectReports(f);
     const call = await settleAfter(f, () => f.gateway.executeTool({ sessionToken: f.token, tool: buildReport.name, parameters: {},
+      timeoutMs: 120_000, idempotencyKey: randomUUID() }), 60_000);
+    expect(call).toMatchObject(timedOut);
+    expect(f.workers.calls.at(-1)).toMatchObject({ timeoutMs: 61_000 });
+  });
+
+  it("honours a declared budget above the 60 s ceiling instead of clamping it", async () => {
+    const f = await setup(pluginManifestV1Schema.parse(slowManifest({ timeoutMs: 180_000 })) as PaperclipPluginManifestV1);
+    const { buildReport } = await connectReports(f);
+
+    // No caller timeout: the declared budget is the call's budget.
+    const declared = await settleAfter(f, () => f.gateway.executeTool({ sessionToken: f.token, tool: buildReport.name, parameters: {},
+      idempotencyKey: randomUUID() }), BACKEND_DELAY_MS);
+    expect(declared).toMatchObject({ value: { status: "completed" } });
+    expect(f.workers.calls.at(-1)).toMatchObject({ method: "executeTool", timeoutMs: 181_000 });
+
+    // A caller timeout above 60 s is no longer clamped away on this connection.
+    const widened = await settleAfter(f, () => f.gateway.executeTool({ sessionToken: f.token, tool: buildReport.name, parameters: {},
+      timeoutMs: 120_000, idempotencyKey: randomUUID() }), BACKEND_DELAY_MS);
+    expect(widened).toMatchObject({ value: { status: "completed" } });
+    expect(f.workers.calls.at(-1)).toMatchObject({ timeoutMs: 121_000 });
+  });
+
+  it("keeps the 60 s ceiling for a connection whose tool declares a smaller budget", async () => {
+    const f = await setup(pluginManifestV1Schema.parse(slowManifest({ timeoutMs: 180_000, quickTimeoutMs: 5_000 })) as PaperclipPluginManifestV1, { delayMs: 90_000 });
+    const { quickCheck } = await connectReports(f);
+    const call = await settleAfter(f, () => f.gateway.executeTool({ sessionToken: f.token, tool: quickCheck.name, parameters: {},
       timeoutMs: 120_000, idempotencyKey: randomUUID() }), 60_000);
     expect(call).toMatchObject(timedOut);
     expect(f.workers.calls.at(-1)).toMatchObject({ timeoutMs: 61_000 });

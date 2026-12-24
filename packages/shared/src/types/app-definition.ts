@@ -1,11 +1,17 @@
 import type { ConnectionGrantKind, ToolConnectionOwnership, ToolConnectionPurpose, ToolConnectionTransport, VercelConnectPrincipalMode } from "./tool-access.js";
+import { TOOL_CALL_TIMEOUT_CEILING_MS } from "../tool-gateway-limits.js";
 export type AppCategory = "ai"|"analytics"|"commerce"|"communication"|"content"|"data"|"developer"|"productivity"|"other";
 export type OAuthRedirectConstraints = "https-or-loopback-http";
 export const CONNECTION_CREDENTIAL_MINTERS = ["aws_mcp"] as const;
 export type ConnectionCredentialMinter = (typeof CONNECTION_CREDENTIAL_MINTERS)[number];
 export interface FieldDef { key:string; label:string; type:"text"|"password"|"textarea"|"datetime"|"select"|"checkbox"; required?:boolean; advanced?:boolean; hidden?:boolean; placeholder?:string; helperMd?:string; secret?:boolean; prefix?:string; defaultValue?:string|boolean; validation?:{pattern?:string;maxLength?:number}; options?:Array<{value:string;label:string}>; transport?:{location:"query"|"header";name:string;format?:"string"|"csv"|"boolean";omitFalse?:boolean} }
 export const PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS = 1_000;
-export const PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS = 60_000;
+/**
+ * The platform's dispatch ceiling for one tool call (60 s). A manifest may
+ * declare a larger budget — see `TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS` — but
+ * a call whose connection declares nothing waits at most this long.
+ */
+export const PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS = TOOL_CALL_TIMEOUT_CEILING_MS;
 export const PLUGIN_CONNECTOR_TOOL_DEFAULT_TIMEOUT_MS = 30_000;
 /** One tool a plugin worker serves for a `transport: "plugin"` method. */
 export interface PluginConnectorToolDef { name:string; displayName?:string; description?:string; risk:"read"|"write"|"destructive"; parametersSchema:Record<string,unknown>; timeoutMs?:number }

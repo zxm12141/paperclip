@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { jsonSchemaSchema } from "./json-schema.js";
-import { CONNECTION_CREDENTIAL_MINTERS, PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS, PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS } from "../types/app-definition.js";
+import { CONNECTION_CREDENTIAL_MINTERS, PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS } from "../types/app-definition.js";
+import { TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS } from "../tool-gateway-limits.js";
 import { INSTANCE_FEATURE_KEYS } from "../feature-catalog.js";
 import { connectionInstructionTemplateSchema } from "../connection-instructions.js";
 import { AI_CONNECTION_CAPABILITIES, aiConnectionMetadataSchema } from "../ai-connections.js";
@@ -12,7 +13,12 @@ const appBrandAssetUrlSchema=z.string().refine((value)=>{
 const field=z.object({key:z.string().min(1),label:z.string().min(1),type:z.enum(["text","password","textarea","datetime","select","checkbox"]),required:z.boolean().optional(),advanced:z.boolean().optional(),hidden:z.boolean().optional(),placeholder:z.string().optional(),helperMd:z.string().optional(),secret:z.boolean().optional(),prefix:z.string().optional(),defaultValue:z.union([z.string(),z.boolean()]).optional(),validation:z.object({pattern:z.string().optional(),maxLength:z.number().int().positive().optional()}).optional(),options:z.array(z.object({value:z.string(),label:z.string()})).optional(),transport:z.object({location:z.enum(["query","header"]),name:z.string().min(1),format:z.enum(["string","csv","boolean"]).optional(),omitFalse:z.boolean().optional()}).optional()}).superRefine((v,c)=>{if(v.required&&v.type!=="checkbox"&&!v.placeholder)c.addIssue({code:"custom",message:"Required fields need placeholders",path:["placeholder"]});if(v.type==="select"&&(!v.options||v.options.length===0))c.addIssue({code:"custom",message:"Select fields need options",path:["options"]});if(v.hidden&&v.defaultValue===undefined)c.addIssue({code:"custom",message:"Hidden fields need defaults",path:["defaultValue"]})});
 /** Tool names a plugin connector serves: lowercase letters, digits and underscores. */
 export const PLUGIN_CONNECTOR_TOOL_NAME = /^[a-z0-9_]{1,64}$/;
-const pluginToolTimeoutMsSchema=z.number().int().min(PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS).max(PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS);
+// A manifest may declare a timeout above the platform's 60 s dispatch ceiling:
+// the declaration is the connection's budget, and dispatch honours it up to
+// the declared ceiling. The rule itself lives once in
+// `../tool-gateway-limits.ts`, which both the schema and the gateway's clamp
+// read, so the two cannot drift apart (YHF-824 方案 A · 声明即预算).
+const pluginToolTimeoutMsSchema=z.number().int().min(PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS).max(TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS);
 const pluginStaticToolSchema=z.object({
   name:z.string().regex(PLUGIN_CONNECTOR_TOOL_NAME,"Tool names may contain only a-z, 0-9 and _"),
   displayName:z.string().min(1).max(200).optional(),

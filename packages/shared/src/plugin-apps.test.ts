@@ -15,6 +15,7 @@ import {
   reviewedToolRisk,
 } from "./plugin-apps.js";
 import { PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS, PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS, type AppDefinition } from "./types/app-definition.js";
+import { TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS } from "./tool-gateway-limits.js";
 import { appDefinitionSchema } from "./validators/app-definition.js";
 import { pluginManifestV1Schema } from "./validators/plugin.js";
 
@@ -149,12 +150,21 @@ describe("plugin connector tool timeouts", () => {
     expect(parse(pluginMethod({ timeoutMs: PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS, toolTimeoutMs: PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS }))).toBe(true);
   });
 
+  // A manifest may declare a budget above the platform's 60 s dispatch
+  // ceiling: the declaration is the connection's budget and dispatch honours
+  // it (YHF-824 方案 A · 声明即预算). It may not exceed the declared ceiling.
+  it("accepts a declared timeout above the 60 s gateway ceiling", () => {
+    expect(parse(pluginMethod({ timeoutMs: PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS + 1 }))).toBe(true);
+    expect(parse(pluginMethod({ timeoutMs: 120_000 }))).toBe(true);
+    expect(parse(pluginMethod({ toolTimeoutMs: 180_000 }))).toBe(true);
+    expect(parse(pluginMethod({ timeoutMs: TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS }))).toBe(true);
+  });
+
   it.each([
-    { timeoutMs: PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS + 1 },
+    { timeoutMs: TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS + 1 },
     { timeoutMs: 999 },
     { timeoutMs: 1_500.5 },
     { timeoutMs: "30000" },
-    { toolTimeoutMs: 120_000 },
     { toolTimeoutMs: 0 },
   ])("rejects a timeout outside the gateway's range: %j", (extra) => {
     expect(parse(pluginMethod(extra))).toBe(false);
