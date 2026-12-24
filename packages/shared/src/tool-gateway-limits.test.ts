@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS,
+  REMOTE_HTTP_MCP_TIMEOUT_MAX_MS,
   TOOL_CALL_DEFAULT_TIMEOUT_MS,
   TOOL_CALL_TIMEOUT_CEILING_MS,
   TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS,
   clampToolTimeoutMs,
+  resolveRemoteHttpTimeoutWindow,
   resolveToolTimeoutWindow,
 } from "./tool-gateway-limits.js";
 
@@ -75,5 +78,45 @@ describe("tool gateway timeout limits", () => {
       expect(resolveToolTimeoutWindow(0).ceilingMs).toBe(60_000);
       expect(resolveToolTimeoutWindow(-1).ceilingMs).toBe(60_000);
     });
+  });
+});
+
+describe("remote-HTTP tool timeout limits", () => {
+  it("keeps the 30 s default wait and the 60 s caller ceiling when nothing is declared", () => {
+    const window = resolveRemoteHttpTimeoutWindow();
+    expect(window.defaultMs).toBe(REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS);
+    expect(window.defaultMs).toBe(30_000);
+    expect(window.ceilingMs).toBe(TOOL_CALL_TIMEOUT_CEILING_MS);
+    expect(window.ceilingMs).toBe(60_000);
+  });
+
+  it("takes the declared budget as the wait and raises the ceiling for that connection", () => {
+    const window = resolveRemoteHttpTimeoutWindow(120_000);
+    expect(window.defaultMs).toBe(120_000);
+    expect(window.ceilingMs).toBe(120_000);
+    // A caller that asks for more than the declaration still waits no longer
+    // than the declaration.
+    expect(clampToolTimeoutMs(180_000, { window })).toBe(120_000);
+  });
+
+  it("clamps a declared budget above the named ceiling", () => {
+    const window = resolveRemoteHttpTimeoutWindow(600_000);
+    expect(REMOTE_HTTP_MCP_TIMEOUT_MAX_MS).toBe(300_000);
+    expect(window.defaultMs).toBe(REMOTE_HTTP_MCP_TIMEOUT_MAX_MS);
+    expect(window.ceilingMs).toBe(REMOTE_HTTP_MCP_TIMEOUT_MAX_MS);
+  });
+
+  it("does not let a small declaration lower the platform's caller ceiling", () => {
+    const window = resolveRemoteHttpTimeoutWindow(5_000);
+    expect(window.defaultMs).toBe(5_000);
+    expect(window.ceilingMs).toBe(TOOL_CALL_TIMEOUT_CEILING_MS);
+  });
+
+  it("ignores a missing or nonsensical declaration", () => {
+    for (const declared of [undefined, Number.NaN, 0, -1]) {
+      const window = resolveRemoteHttpTimeoutWindow(declared);
+      expect(window.defaultMs).toBe(REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS);
+      expect(window.ceilingMs).toBe(TOOL_CALL_TIMEOUT_CEILING_MS);
+    }
   });
 });

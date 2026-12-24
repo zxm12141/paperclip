@@ -112,3 +112,64 @@ export function clampToolTimeoutMs(
   const value = requestedMs as number;
   return Math.max(1, Math.min(window.ceilingMs, Math.floor(value)));
 }
+
+/**
+ * The wait a remote-HTTP MCP tool call gets when its connection declares no
+ * budget of its own (30 s).
+ *
+ * This is the value the remote-HTTP transport has always used
+ * (`DEFAULT_REMOTE_HTTP_RESPONSE_TIMEOUT_MS` in the server's
+ * `remote-http-fetch.ts`). It is named here so the transport default and the
+ * gateway's budget decision read one number instead of two literals that can
+ * drift apart (YHF-859 · 承接 YHF-795 验收口径 2b).
+ */
+export const REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS = 30_000;
+
+/**
+ * The largest budget a remote-HTTP connection may declare (300 s).
+ *
+ * It is the same ceiling a declared tool budget is held to, so the platform
+ * keeps exactly one "how long may one call wait" answer; the remote-HTTP path
+ * does not get a ceiling of its own (YHF-859).
+ */
+export const REMOTE_HTTP_MCP_TIMEOUT_MAX_MS = TOOL_CALL_TIMEOUT_DECLARED_CEILING_MS;
+
+/**
+ * The window one remote-HTTP call is dispatched under.
+ *
+ * `declaredMs` is the budget the serving connection declares (per-connection
+ * declaration first, then the process-level fallback, then nothing).
+ *
+ * - No declaration ⇒ the window is today's window: the call waits
+ *   `REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS` (30 s) when the caller asks for
+ *   nothing, and a caller that does ask may wait up to the platform's
+ *   `TOOL_CALL_TIMEOUT_CEILING_MS` (60 s). Nothing about the default path
+ *   changes.
+ * - A declaration ⇒ the connection's budget becomes the wait a call gets when
+ *   the caller asks for nothing, and it also raises the ceiling for that
+ *   connection up to `REMOTE_HTTP_MCP_TIMEOUT_MAX_MS`. A declaration may raise
+ *   the ceiling but never lower the platform's 60 s dispatch ceiling, so a
+ *   connection that declares less than 60 s keeps today's caller behaviour.
+ * - A declaration above `REMOTE_HTTP_MCP_TIMEOUT_MAX_MS` is not trusted: it is
+ *   clamped to that ceiling rather than honoured.
+ */
+export function resolveRemoteHttpTimeoutWindow(
+  declaredMs?: number,
+): ToolTimeoutWindow {
+  const declared = Number.isFinite(declaredMs) && (declaredMs as number) > 0
+    ? Math.floor(declaredMs as number)
+    : undefined;
+  if (declared === undefined) {
+    return {
+      defaultMs: REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS,
+      ceilingMs: TOOL_CALL_TIMEOUT_CEILING_MS,
+    };
+  }
+  return {
+    defaultMs: Math.min(REMOTE_HTTP_MCP_TIMEOUT_MAX_MS, Math.max(1, declared)),
+    ceilingMs: Math.min(
+      REMOTE_HTTP_MCP_TIMEOUT_MAX_MS,
+      Math.max(TOOL_CALL_TIMEOUT_CEILING_MS, declared),
+    ),
+  };
+}

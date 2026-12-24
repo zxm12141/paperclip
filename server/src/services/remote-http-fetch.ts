@@ -4,6 +4,7 @@ import { connect as netConnect, isIP, type Socket } from "node:net";
 import { Readable } from "node:stream";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS } from "@paperclipai/shared";
 import { classifyRemoteConnectionError, markRemoteConnectionFailure, recordRemoteConnectionAttempts } from "./remote-connection-failure.js";
 
 import {
@@ -33,7 +34,7 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
  * that own a longer budget — `tools/call`, which an operator can raise to 60 s —
  * pass `responseTimeoutMs` so this default never truncates it.
  */
-export const DEFAULT_REMOTE_HTTP_RESPONSE_TIMEOUT_MS = 30_000;
+export const DEFAULT_REMOTE_HTTP_RESPONSE_TIMEOUT_MS = REMOTE_HTTP_MCP_TIMEOUT_DEFAULT_MS;
 const DNS_RESOLUTION_ERROR_CODES = new Set(["ENODATA", "ENOTFOUND", "EAI_AGAIN"]);
 
 /** How a verified socket is opened. Overridable so tests can simulate a rebind. */

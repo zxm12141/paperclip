@@ -247,13 +247,16 @@ import { assertGmailArchiveToolArgumentsSupported, gmailArchiveToolDescription }
 import { parseRemoteHttpEndpoint } from "./remote-http-endpoint-guard.js";
 import {
   guardedRemoteHttpFetch,
-  DEFAULT_REMOTE_HTTP_RESPONSE_TIMEOUT_MS,
   type GuardedRemoteHttpFetchOptions,
 } from "./remote-http-fetch.js";
 import {
   REMOTE_URL_SECRET_CONFIG_PATH,
   remoteUrlCredentialMatchesPublicUrl,
 } from "./remote-url-credentials.js";
+import {
+  resolveRemoteHttpBudgetMs,
+  resolveRemoteHttpTimeoutMs,
+} from "./remote-http-timeout.js";
 import {
   createToolAccessDecisionCache,
   runContextSnapshotString,
@@ -8061,7 +8064,7 @@ export function createToolGatewayService(
     session: ToolGatewaySession,
     tool: ToolGatewayDescriptor,
     parameters: unknown,
-    ms: number,
+    requestedTimeoutMs: number | undefined,
     invocationId: string,
     callerHeaders?: ExecuteGatewayToolInput["callerHeaders"],
     useDefaultTimeout = false,
@@ -8077,7 +8080,15 @@ export function createToolGatewayService(
     // and connections whose stored grant/catalog predates scope reduction.
     assertGoogleChatToolArgumentsSupported(connection, entry.toolName, parameters);
     assertGmailArchiveToolArgumentsSupported(connection, entry.toolName, parameters);
-    if (useDefaultTimeout) ms = DEFAULT_REMOTE_HTTP_RESPONSE_TIMEOUT_MS;
+    // The connection's own budget decides how long this call may wait: its
+    // declaration first, then the process-level fallback, then the platform's
+    // 30 s default (YHF-859 · 承接 YHF-795 验收口径 2b). A connection that
+    // declares nothing behaves exactly as before.
+    let ms = resolveRemoteHttpTimeoutMs({
+      requestedMs: requestedTimeoutMs,
+      useDefaultTimeout,
+      declaredMs: resolveRemoteHttpBudgetMs(connection),
+    });
     if (useDefaultTimeout && isRailwayConnection(connection) && entry.toolName === `${RAILWAY_TOOL_PREFIX}run-command`) {
       ms = railwayCommandBudgetMs(parameters);
     }
@@ -10004,7 +10015,10 @@ export function createToolGatewayService(
               args.session,
               args.tool,
               args.parameters,
-              executionTimeoutMs,
+              // The raw request, not the platform-clamped value: the remote-HTTP
+              // path clamps it against the connection's own budget, which may
+              // be larger than the platform ceiling (YHF-859).
+              args.timeoutMs,
               args.invocationId,
               undefined,
               args.timeoutMs === undefined,
@@ -13860,7 +13874,11 @@ export function createToolGatewayService(
                 session,
                 tool,
                 effectiveParameters,
-                executionTimeoutMs,
+                // The raw request, not the platform-clamped value: the
+                // remote-HTTP path clamps it against the connection's own
+                // budget, which may be larger than the platform ceiling
+                // (YHF-859).
+                input.timeoutMs,
                 invocationId,
                 input.callerHeaders,
                 input.timeoutMs === undefined,
