@@ -1,4 +1,5 @@
 import { notifyGitHubCredentialChange } from "./github-connection-notifications.js";
+import { mergeConnectionConfigPatch } from "./connection-config-merge.js";
 import { AWS_MCP_ISSUER_CONFIG_KEY, AWS_ROLE_ARN_PATTERN, awsMcpMethodUsesIssuer, isAwsMcpConnection, type AwsMcpClients } from "./connectors/aws/mcp-credentials.js";
 import { awsRoleSetup } from "./connectors/aws/setup.js";
 import { workloadIdentityIssuer, workloadIdentityIssuerOrigin, workloadIdentityService } from "./workload-identity.js";
@@ -4935,8 +4936,15 @@ export function toolAccessService(
         });
       }
       if (existing.connectionPurpose === "ai" && (input.config || input.transportConfig || input.credentialRefs || input.credentialSecretRefs || (input.credentialPolicy && input.credentialPolicy !== existing.credentialPolicy))) throw badRequest("Use AI account reconnect to change credentials. Provider, sign-in method, and ownership cannot be changed.");
+      // A connection config is patched, not replaced (YHF-1177). Keys the caller
+      // did not mention survive: an operator editing one setting must not silently
+      // drop the ones nobody in this request spoke about — the per-call budget
+      // declaration (`toolTimeoutMs`) in particular, which no admin form writes.
+      // An explicit `null` still deletes, so a key can be removed on purpose.
       const config = normalizeGoogleSheetsConnectionConfig(
-        input.config ?? input.transportConfig ?? existing.config,
+        input.config
+          ? mergeConnectionConfigPatch(existing.config, input.config)
+          : (input.transportConfig ?? existing.config),
       );
       if (input.config?.methodConfig !== undefined && typeof config.sourceTemplateKey === "string") {
         const app = getConnectableAppDefinition(config.sourceTemplateKey);
