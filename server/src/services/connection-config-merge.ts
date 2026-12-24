@@ -72,3 +72,25 @@ export function mergeConnectionConfigPatch(
   }
   return base;
 }
+
+/**
+ * Resolve the config block written by `updateConnection` (YHF-1177).
+ *
+ * - `configPatch` present  -> key-merged over the stored config, so keys the
+ *   request does not mention survive (fixes the silent `toolTimeoutMs` drop).
+ * - only `transportConfig` -> written verbatim. Scope note: this path is
+ *   deliberately still a whole-block write; the same drop-class gap on the
+ *   transportConfig path is tracked separately, not fixed here.
+ * - neither present        -> the stored config is kept untouched.
+ *
+ * Extracted so the branch selection is unit-testable without a database.
+ */
+export function resolveUpdatedConnectionConfig(
+  stored: Record<string, unknown> | undefined | null,
+  configPatch: Record<string, unknown> | undefined | null,
+  transportConfig: Record<string, unknown> | undefined | null,
+): Record<string, unknown> {
+  if (configPatch) return mergeConnectionConfigPatch(stored, configPatch);
+  if (transportConfig) return transportConfig;
+  return isPlainObject(stored) ? (copyValue(stored) as Record<string, unknown>) : {};
+}

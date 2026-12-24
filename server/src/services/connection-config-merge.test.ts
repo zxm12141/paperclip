@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeConnectionConfigPatch } from "./connection-config-merge.js";
+import {
+  mergeConnectionConfigPatch,
+  resolveUpdatedConnectionConfig,
+} from "./connection-config-merge.js";
 
 describe("mergeConnectionConfigPatch", () => {
   it("keeps a declared toolTimeoutMs when a patch mentions other keys", () => {
@@ -59,5 +62,30 @@ describe("mergeConnectionConfigPatch", () => {
     expect(mergeConnectionConfigPatch(stored, undefined)).toEqual({ toolTimeoutMs: 180_000 });
     expect(stored).toEqual({ toolTimeoutMs: 180_000 });
     expect(patch).toEqual({ url: "https://mcp.example/rpc" });
+  });
+});
+
+// The branch selection `updateConnection` performs (M3, YHF-1177): which of
+// the three inputs wins must be pinned here, because a pure merge function
+// cannot catch a wiring mistake at the call site.
+describe("resolveUpdatedConnectionConfig", () => {
+  const stored = { url: "https://mcp.example/rpc", toolTimeoutMs: 180_000 };
+
+  it("key-merges the patch over the stored config when a config patch is present", () => {
+    expect(
+      resolveUpdatedConnectionConfig(stored, { quarantineNewEntries: true }, undefined),
+    ).toEqual({ url: "https://mcp.example/rpc", toolTimeoutMs: 180_000, quarantineNewEntries: true });
+  });
+
+  it("writes the transportConfig block verbatim when no config patch is present", () => {
+    // Pins the declared scope of YHF-1177: the transportConfig path is still a
+    // whole-block write (tracked separately); this test must be updated — not
+    // silently kept green — if that path ever gains merge semantics.
+    const transport = { endpoint: "https://other.example/rpc" };
+    expect(resolveUpdatedConnectionConfig(stored, undefined, transport)).toBe(transport);
+  });
+
+  it("keeps the stored config untouched when the request mentions neither block", () => {
+    expect(resolveUpdatedConnectionConfig(stored, undefined, undefined)).toEqual(stored);
   });
 });
