@@ -20,6 +20,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Deep-copy a value so the merged result never aliases an object the caller
+ * still holds — neither a value from `patch` nor one from `stored`. Only plain
+ * objects and arrays are descended into; anything else (scalars, Date, class
+ * instances) is passed through untouched, since flattening such a value into
+ * its own keys would corrupt it.
+ */
+function copyValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyValue);
+  if (!isPlainObject(value)) return value;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const copy: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(value)) copy[key] = copyValue(nested);
+  return copy;
+}
+
+/**
  * Merge a config patch over the stored config.
  *
  * - Keys absent from `patch`, or set to `undefined`, keep their stored value:
@@ -35,7 +52,11 @@ export function mergeConnectionConfigPatch(
   stored: Record<string, unknown> | undefined | null,
   patch: Record<string, unknown> | undefined | null,
 ): Record<string, unknown> {
-  const base: Record<string, unknown> = isPlainObject(stored) ? { ...stored } : {};
+  // Deep-copy up front: the result must not alias `stored` either, so a caller
+  // editing the returned config cannot write through into the stored one.
+  const base: Record<string, unknown> = isPlainObject(stored)
+    ? (copyValue(stored) as Record<string, unknown>)
+    : {};
   if (!isPlainObject(patch)) return base;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
@@ -47,7 +68,7 @@ export function mergeConnectionConfigPatch(
       base[key] = mergeConnectionConfigPatch(base[key] as Record<string, unknown>, value);
       continue;
     }
-    base[key] = value;
+    base[key] = copyValue(value);
   }
   return base;
 }
