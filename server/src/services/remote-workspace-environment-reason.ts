@@ -1,1 +1,0 @@
-export const REMOTE_WORKSPACE_ENVIRONMENT_INCOMPATIBLE = "remote_workspace_environment_incompatible";

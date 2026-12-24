@@ -1,1 +1,0 @@
-ALTER TABLE "mcp_oauth_requests" ADD COLUMN "source_hash" text;
